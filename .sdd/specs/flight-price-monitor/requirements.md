@@ -1,5 +1,15 @@
 # Requirements Document
 
+**Version:** 1.1.0
+**Last Updated:** 2026-04-01
+
+## Version History
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.0.0 | 2026-04-01 | Initial requirements specification with 8 requirements in EARS format |
+| 1.1.0 | 2026-04-01 | Updated Requirement 2: Specified Google Flights as sole data source, added arrival date extraction, enforced BRL currency |
+
 ## Introduction
 
 The Flight Price Monitor is an AI-powered automation agent designed to continuously track flight prices from Brazilian airports (Viracopos - VCP and Guarulhos - GRU) to Vancouver International Airport (YVR) in Canada. The system runs locally on n8n automation platform via Docker, performing scheduled searches throughout the day and notifying the user via WhatsApp when prices drop below historical averages. This enables proactive travel planning by identifying optimal booking opportunities without manual price checking.
@@ -30,27 +40,27 @@ The Flight Price Monitor is an AI-powered automation agent designed to continuou
 
 ### Requirement 2: Web-Based Price Data Collection
 
-**Objective:** As a traveler, I want the system to gather flight prices from reliable online sources, so that I receive accurate and current pricing information.
+**Objective:** As a traveler, I want the system to gather flight prices from Google Flights, so that I receive accurate and current pricing information from a reliable aggregator source.
 
 #### Main Flow
 
 **WHEN** price retrieval is initiated for a route
-**THEN** the Flight Price Monitor SHALL access trusted airline and travel booking websites
-**WHERE** AI-assisted extraction is used to parse flight prices from varying website structures
+**THEN** the Flight Price Monitor SHALL access Google Flights (https://www.google.com/travel/flights?gl=BR&hl=en)
+**WHERE** AI-assisted extraction is used to parse flight prices from Google Flights page structure
 
-**WHEN** accessing external websites
-**THEN** the Flight Price Monitor SHALL extract departure airport, arrival airport, departure date, price amount, and currency
-**WHERE** data extraction completes within configured timeout period
+**WHEN** accessing Google Flights
+**THEN** the Flight Price Monitor SHALL extract departure airport, arrival airport, departure date, arrival date, and price amount
+**WHERE** data extraction completes within configured timeout period and currency is always Brazilian Real (BRL)
 
 #### Alternative Flows
 
-**WHEN** primary data source is unavailable
-**THEN** the Flight Price Monitor SHALL attempt retrieval from alternative configured sources
+**WHEN** Google Flights displays multiple price options for the same route (different airlines or times)
+**THEN** the Flight Price Monitor SHALL extract the lowest price available for that route
 
 #### Error Handling
 
-**IF** a website is unreachable or returns an error
-**THEN** the Flight Price Monitor SHALL log the failure and skip that source, continuing with remaining sources
+**IF** Google Flights is unreachable or returns an error
+**THEN** the Flight Price Monitor SHALL log the failure with error details and skip the current search cycle
 
 **IF** search cycle exceeds maximum timeout period
 **THEN** the Flight Price Monitor SHALL terminate the current search and proceed to next scheduled execution
@@ -68,7 +78,7 @@ The Flight Price Monitor is an AI-powered automation agent designed to continuou
 **WHERE** storage uses local file-based (JSON) or SQLite database
 
 **WHEN** storing price data
-**THEN** the Flight Price Monitor SHALL include metadata: search timestamp, departure airport, arrival airport, price, currency, and data source
+**THEN** the Flight Price Monitor SHALL include metadata: search timestamp, departure airport, arrival airport, departure date, arrival date, price (BRL), and data source
 **WHERE** historical price data is retained indefinitely for long-term trend analysis
 
 #### Alternative Flows
@@ -97,11 +107,7 @@ The Flight Price Monitor is an AI-powered automation agent designed to continuou
 
 **WHEN** analyzing a newly retrieved price
 **THEN** the Flight Price Monitor SHALL calculate the average price for the same route using all historical data
-**WHERE** separate averages are computed for each origin-destination pair (VCP-YVR and GRU-YVR)
-
-**WHEN** calculating averages with multiple currencies
-**THEN** the Flight Price Monitor SHALL convert all prices to a common currency (BRL) before calculation
-**WHERE** conversion uses current exchange rates or most recent rate from data
+**WHERE** separate averages are computed for each origin-destination pair (VCP-YVR and GRU-YVR) and all prices are in BRL
 
 #### Alternative Flows
 
@@ -112,9 +118,6 @@ The Flight Price Monitor is an AI-powered automation agent designed to continuou
 
 **IF** historical data is corrupted or contains invalid values
 **THEN** the Flight Price Monitor SHALL exclude invalid entries from calculation and log data quality issues
-
-**IF** currency conversion fails
-**THEN** the Flight Price Monitor SHALL use prices in original currency for same-currency comparisons only
 
 ---
 
