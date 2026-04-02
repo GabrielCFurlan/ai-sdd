@@ -1,0 +1,216 @@
+{
+  "name": "Data Collector - Flight Price Monitor",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "workflow-trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "departure",
+              "value": "={{ $json.departure }}"
+            },
+            {
+              "name": "arrival",
+              "value": "={{ $json.arrival }}"
+            },
+            {
+              "name": "searchDate",
+              "value": "={{ $today.toFormat('yyyy-MM-dd') }}"
+            },
+            {
+              "name": "googleFlightsUrl",
+              "value": "=https://www.google.com/travel/flights?gl=BR&hl=en&tfs=CBwQAhokag0IAhIJL20vMDE1ZnIyEgoyMDI2LTA0LTE1cgwIAxIIL20vMDgwaDlyDQgCEgkvbS8wMTVmcjI"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-url",
+      "name": "Build Google Flights URL",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.googleFlightsUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+            },
+            {
+              "name": "Accept-Language",
+              "value": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000,
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "fetch-google-flights",
+      "name": "Fetch Google Flights HTML",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [650, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1/models/gemini-pro:generateContent?key={{ $credentials.geminiApi.apiKey }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Extract flight price data from the following Google Flights HTML.\\nReturn only valid JSON with this exact schema:\\n{\\n  \\\"departureAirport\\\": \\\"VCP\\\",\\n  \\\"arrivalAirport\\\": \\\"YVR\\\",\\n  \\\"departureDate\\\": \\\"2026-04-15\\\",\\n  \\\"arrivalDate\\\": \\\"2026-04-22\\\",\\n  \\\"priceBRL\\\": 2500,\\n  \\\"currency\\\": \\\"BRL\\\"\\n}\\n\\nHTML:\\n\" + $json.body.substring(0, 8000) + \"\\n\\nRules:\\n- Extract the LOWEST price displayed if multiple options exist\\n- All prices MUST be in BRL (Brazilian Real)\\n- Return null if no valid flight data found\\n- Include both departure and arrival dates\"\n    }]\n  }]\n} }}",
+        "options": {
+          "timeout": 30000,
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "gemini-api",
+      "name": "Call Gemini API for Extraction",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [850, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Gemini API response and extract flight data JSON\nconst input = $input.first().json;\nconst departure = $('Build Google Flights URL').first().json.departure;\nconst arrival = $('Build Google Flights URL').first().json.arrival;\n\n// Check for API errors\nif (input.error) {\n  throw new Error(`Gemini API Error: ${input.error.message || 'Unknown error'}`);\n}\n\n// Extract text from Gemini response\nconst candidates = input.candidates || [];\nif (candidates.length === 0) {\n  throw new Error('Gemini API returned no candidates');\n}\n\nconst textContent = candidates[0]?.content?.parts?.[0]?.text;\nif (!textContent) {\n  throw new Error('Gemini API response missing text content');\n}\n\n// Parse JSON from text (remove markdown code blocks if present)\nlet jsonText = textContent.trim();\nif (jsonText.startsWith('```json')) {\n  jsonText = jsonText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n} else if (jsonText.startsWith('```')) {\n  jsonText = jsonText.replace(/```\\n?/g, '').trim();\n}\n\n// Parse extracted JSON\nlet extractedData;\ntry {\n  extractedData = JSON.parse(jsonText);\n} catch (e) {\n  throw new Error(`Failed to parse Gemini response as JSON: ${e.message}. Response: ${jsonText.substring(0, 200)}`);\n}\n\n// Add metadata\nconst flightData = {\n  ...extractedData,\n  source: 'GoogleFlights',\n  extractedAt: new Date().toISOString(),\n  requestedDeparture: departure,\n  requestedArrival: arrival\n};\n\nreturn {\n  json: flightData\n};"
+      },
+      "id": "parse-gemini-response",
+      "name": "Parse Gemini Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Comprehensive validation of extracted flight data\nconst data = $input.first().json;\nconst errors = [];\n\n// Schema validation - check all required fields\nconst requiredFields = ['departureAirport', 'arrivalAirport', 'departureDate', 'arrivalDate', 'priceBRL', 'currency'];\nfor (const field of requiredFields) {\n  if (!data[field]) {\n    errors.push(`Missing required field: ${field}`);\n  }\n}\n\n// If schema validation fails, throw error immediately\nif (errors.length > 0) {\n  throw new Error(`Schema validation failed: ${errors.join(', ')}`);\n}\n\n// Business rule validation\n\n// 1. Airport code validation - must match requested route\nconst requestedDeparture = data.requestedDeparture || '';\nconst requestedArrival = data.requestedArrival || '';\n\nif (requestedDeparture && data.departureAirport !== requestedDeparture) {\n  errors.push(`Departure airport mismatch: expected ${requestedDeparture}, got ${data.departureAirport}`);\n}\n\nif (requestedArrival && data.arrivalAirport !== requestedArrival) {\n  errors.push(`Arrival airport mismatch: expected ${requestedArrival}, got ${data.arrivalAirport}`);\n}\n\n// 2. Currency validation - must be BRL\nif (data.currency !== 'BRL') {\n  errors.push(`Currency must be BRL, got: ${data.currency}`);\n}\n\n// 3. Price range validation (500-15000 BRL is reasonable for Brazil-Canada flights)\nconst price = parseFloat(data.priceBRL);\nif (isNaN(price) || price <= 0) {\n  errors.push(`Invalid price: ${data.priceBRL}`);\n} else if (price < 500 || price > 15000) {\n  errors.push(`Price ${price} BRL outside reasonable range (500-15000 BRL)`);\n}\n\n// 4. Date format validation (ISO 8601)\nconst dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;\nif (!dateRegex.test(data.departureDate)) {\n  errors.push(`Invalid departureDate format: ${data.departureDate} (expected YYYY-MM-DD)`);\n}\nif (!dateRegex.test(data.arrivalDate)) {\n  errors.push(`Invalid arrivalDate format: ${data.arrivalDate} (expected YYYY-MM-DD)`);\n}\n\n// 5. Date consistency validation - arrival must be after departure\nif (dateRegex.test(data.departureDate) && dateRegex.test(data.arrivalDate)) {\n  const depDate = new Date(data.departureDate);\n  const arrDate = new Date(data.arrivalDate);\n  \n  if (arrDate <= depDate) {\n    errors.push(`Arrival date (${data.arrivalDate}) must be after departure date (${data.departureDate})`);\n  }\n  \n  // Sanity check: trip shouldn't be more than 90 days\n  const daysDiff = (arrDate - depDate) / (1000 * 60 * 60 * 24);\n  if (daysDiff > 90) {\n    errors.push(`Trip duration (${daysDiff} days) exceeds reasonable limit (90 days)`);\n  }\n}\n\n// If validation errors found, throw error with all details\nif (errors.length > 0) {\n  throw new Error(`Validation failed: ${errors.join('; ')}`);\n}\n\n// Validation passed - return clean data structure\nreturn {\n  json: {\n    departureAirport: data.departureAirport,\n    arrivalAirport: data.arrivalAirport,\n    departureDate: data.departureDate,\n    arrivalDate: data.arrivalDate,\n    priceBRL: parseFloat(data.priceBRL),\n    currency: data.currency,\n    source: data.source || 'GoogleFlights',\n    extractedAt: data.extractedAt || new Date().toISOString(),\n    validated: true\n  }\n};"
+      },
+      "id": "validate-extracted-data",
+      "name": "Validate Extracted Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}"
+      },
+      "id": "return-output",
+      "name": "Return Output",
+      "type": "n8n-nodes-base.respondToWorkflow",
+      "typeVersion": 1,
+      "position": [1450, 300]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Google Flights URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Google Flights URL": {
+      "main": [
+        [
+          {
+            "node": "Fetch Google Flights HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Google Flights HTML": {
+      "main": [
+        [
+          {
+            "node": "Call Gemini API for Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Gemini API for Extraction": {
+      "main": [
+        [
+          {
+            "node": "Parse Gemini Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Gemini Response": {
+      "main": [
+        [
+          {
+            "node": "Validate Extracted Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Extracted Data": {
+      "main": [
+        [
+          {
+            "node": "Return Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-04-02T19:15:00.000Z",
+  "versionId": "1"
+}

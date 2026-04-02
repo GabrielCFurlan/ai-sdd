@@ -1,0 +1,316 @@
+{
+  "name": "Main Orchestrator - Flight Price Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "cronExpression": "0 1,4,6,9,12,16,19,22 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger (8x Daily)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 400]
+    },
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [250, 600]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "executionId",
+              "value": "={{ $execution.id }}"
+            },
+            {
+              "name": "executionTime",
+              "value": "={{ $now.toISO() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "execution-metadata",
+      "name": "Execution Metadata",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [450, 500]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "routes",
+              "name": "routes",
+              "value": "={{ [\n  { departure: 'VCP', arrival: 'YVR' },\n  { departure: 'GRU', arrival: 'YVR' }\n] }}",
+              "type": "array"
+            },
+            {
+              "id": "whatsappRecipient",
+              "name": "whatsappRecipient",
+              "value": "+5511999999999",
+              "type": "string"
+            },
+            {
+              "id": "timeouts",
+              "name": "timeouts",
+              "value": "={{ { httpRequest: 60000, llmExtraction: 30000 } }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "system-config",
+      "name": "Load System Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [650, 500]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "split-routes",
+      "name": "Loop Through Routes",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [850, 500]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "departure",
+              "name": "departure",
+              "value": "={{ $json.departure }}",
+              "type": "string"
+            },
+            {
+              "id": "arrival",
+              "name": "arrival",
+              "value": "={{ $json.arrival }}",
+              "type": "string"
+            },
+            {
+              "id": "routeIndex",
+              "name": "routeIndex",
+              "value": "={{ $itemIndex }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "prepare-route",
+      "name": "Prepare Route Parameters",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1050, 500]
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $workflow('Data Collector - Flight Price Monitor').id }}",
+        "parameters": {
+          "values": [
+            {
+              "name": "departure",
+              "value": "={{ $json.departure }}"
+            },
+            {
+              "name": "arrival",
+              "value": "={{ $json.arrival }}"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "execute-collector",
+      "name": "Execute Data Collector",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1250, 500],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $workflow('Price Analyzer - Flight Price Monitor').id }}",
+        "parameters": {
+          "values": [
+            {
+              "name": "priceData",
+              "value": "={{ $json }}"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "execute-analyzer",
+      "name": "Execute Price Analyzer",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1450, 500],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Track execution results per route\nconst routeData = $('Prepare Route Parameters').first().json;\nconst collectorResult = $('Execute Data Collector').first().json;\nconst analyzerResult = $input.first().json;\n\nconst route = `${routeData.departure}-${routeData.arrival}`;\nconst success = !collectorResult.error && !analyzerResult.error;\n\nconst result = {\n  route: route,\n  success: success,\n  timestamp: new Date().toISOString(),\n  collectorStatus: collectorResult.error ? 'failed' : 'success',\n  analyzerStatus: analyzerResult.error ? 'failed' : 'success',\n  priceCollected: collectorResult.priceBRL || null,\n  dealDetected: analyzerResult.dealDetected || false,\n  errors: []\n};\n\nif (collectorResult.error) {\n  result.errors.push(`Collector: ${collectorResult.error.message}`);\n  console.error(`❌ Data collection failed for ${route}:`, collectorResult.error.message);\n}\n\nif (analyzerResult.error) {\n  result.errors.push(`Analyzer: ${analyzerResult.error.message}`);\n  console.error(`❌ Price analysis failed for ${route}:`, analyzerResult.error.message);\n}\n\nif (success) {\n  console.log(`✅ Successfully processed ${route}: R$ ${collectorResult.priceBRL}`);\n  if (analyzerResult.dealDetected) {\n    console.log(`   🎉 Deal detected! Notification sent.`);\n  }\n}\n\nreturn { json: result };"
+      },
+      "id": "track-route-result",
+      "name": "Track Route Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate results from all routes\nconst allResults = $input.all().map(item => item.json);\n\nconst summary = {\n  executionId: $('Execution Metadata').first().json.executionId,\n  executionTime: $('Execution Metadata').first().json.executionTime,\n  totalRoutes: allResults.length,\n  successfulRoutes: allResults.filter(r => r.success).length,\n  failedRoutes: allResults.filter(r => !r.success).length,\n  dealsDetected: allResults.filter(r => r.dealDetected).length,\n  routes: allResults,\n  completedAt: new Date().toISOString()\n};\n\n// Calculate error rate\nconst errorRate = summary.totalRoutes > 0 \n  ? (summary.failedRoutes / summary.totalRoutes) * 100 \n  : 0;\n\n// Log execution summary\nconsole.log('\\n═══════════════════════════════════════════');\nconsole.log('   FLIGHT PRICE MONITOR - EXECUTION SUMMARY');\nconsole.log('═══════════════════════════════════════════');\nconsole.log(`Execution ID: ${summary.executionId}`);\nconsole.log(`Time: ${new Date(summary.executionTime).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`);\nconsole.log(`\\nRoutes Processed: ${summary.totalRoutes}`);\nconsole.log(`  ✅ Successful: ${summary.successfulRoutes}`);\nconsole.log(`  ❌ Failed: ${summary.failedRoutes}`);\nconsole.log(`  🎉 Deals Found: ${summary.dealsDetected}`);\n\nif (errorRate > 50) {\n  console.warn(`\\n⚠️  CRITICAL ALERT: Error rate (${errorRate.toFixed(1)}%) exceeds 50% threshold!`);\n}\n\nif (summary.failedRoutes > 0) {\n  console.log('\\nFailed Routes:');\n  allResults.filter(r => !r.success).forEach(r => {\n    console.log(`  - ${r.route}: ${r.errors.join(', ')}`);\n  });\n}\n\nif (summary.dealsDetected > 0) {\n  console.log('\\nDeals Detected:');\n  allResults.filter(r => r.dealDetected).forEach(r => {\n    console.log(`  - ${r.route}: R$ ${r.priceCollected}`);\n  });\n}\n\nconsole.log('═══════════════════════════════════════════\\n');\n\nreturn { json: summary };"
+      },
+      "id": "log-execution-summary",
+      "name": "Log Execution Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1850, 500]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (8x Daily)": {
+      "main": [
+        [
+          {
+            "node": "Execution Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Execution Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execution Metadata": {
+      "main": [
+        [
+          {
+            "node": "Load System Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load System Configuration": {
+      "main": [
+        [
+          {
+            "node": "Loop Through Routes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Through Routes": {
+      "main": [
+        [
+          {
+            "node": "Prepare Route Parameters",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Route Parameters": {
+      "main": [
+        [
+          {
+            "node": "Execute Data Collector",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Data Collector": {
+      "main": [
+        [
+          {
+            "node": "Execute Price Analyzer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Price Analyzer": {
+      "main": [
+        [
+          {
+            "node": "Track Route Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Route Result": {
+      "main": [
+        [
+          {
+            "node": "Loop Through Routes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Through Routes": {
+      "main": [
+        null,
+        [
+          {
+            "node": "Log Execution Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-04-02T19:40:00.000Z",
+  "versionId": "1"
+}

@@ -1,0 +1,239 @@
+{
+  "name": "Price Analyzer - Flight Price Monitor",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "workflow-trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [250, 400]
+    },
+    {
+      "parameters": {
+        "filePath": "/data/flight-prices-history.json",
+        "options": {}
+      },
+      "id": "read-history-file",
+      "name": "Read Price History File",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [450, 400],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Load and parse historical price data\n// Handle both existing file and new initialization\n\nconst priceData = $('Execute Workflow Trigger').first().json;\nconst route = `${priceData.departureAirport}-${priceData.arrivalAirport}`;\n\nlet history;\ntry {\n  const fileData = $input.first().binary;\n  if (fileData && fileData.data) {\n    const jsonString = Buffer.from(fileData.data.data).toString('utf-8');\n    history = JSON.parse(jsonString);\n  } else {\n    // File doesn't exist, initialize new structure\n    history = {\n      schemaVersion: \"1.0\",\n      lastUpdated: new Date().toISOString(),\n      routes: {\n        \"VCP-YVR\": [],\n        \"GRU-YVR\": []\n      }\n    };\n  }\n} catch (error) {\n  // Corruption or parse error - initialize fresh\n  console.error('Error reading history file:', error.message);\n  history = {\n    schemaVersion: \"1.0\",\n    lastUpdated: new Date().toISOString(),\n    routes: {\n      \"VCP-YVR\": [],\n      \"GRU-YVR\": []\n    }\n  };\n}\n\n// Ensure route exists\nif (!history.routes[route]) {\n  history.routes[route] = [];\n}\n\n// Get route-specific price history\nconst routePrices = history.routes[route] || [];\n\nreturn {\n  json: {\n    priceData: priceData,\n    route: route,\n    history: history,\n    routePrices: routePrices,\n    priceCount: routePrices.length\n  }\n};"
+      },
+      "id": "parse-history",
+      "name": "Parse and Filter History",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Calculate average price for the route\nconst data = $input.first().json;\nconst routePrices = data.routePrices || [];\nconst currentPrice = data.priceData.priceBRL;\n\n// Check minimum data points requirement (3)\nif (routePrices.length < 3) {\n  console.log(`Insufficient data for ${data.route}: ${routePrices.length} points (minimum 3 required)`);\n  return {\n    json: {\n      ...data,\n      averagePrice: null,\n      insufficientData: true,\n      currentPrice: currentPrice\n    }\n  };\n}\n\n// Filter out invalid entries\nconst validPrices = routePrices.filter(entry => {\n  return entry.priceBRL && \n         typeof entry.priceBRL === 'number' && \n         entry.priceBRL > 0 && \n         entry.priceBRL >= 500 && \n         entry.priceBRL <= 15000;\n});\n\nif (validPrices.length < 3) {\n  console.log(`Insufficient valid data for ${data.route}: ${validPrices.length} valid points`);\n  return {\n    json: {\n      ...data,\n      averagePrice: null,\n      insufficientData: true,\n      currentPrice: currentPrice\n    }\n  };\n}\n\n// Calculate arithmetic mean\nconst sum = validPrices.reduce((total, entry) => total + entry.priceBRL, 0);\nconst average = sum / validPrices.length;\n\nconsole.log(`Average calculated for ${data.route}: R$ ${average.toFixed(2)} (${validPrices.length} data points)`);\n\nreturn {\n  json: {\n    ...data,\n    averagePrice: Math.round(average * 100) / 100, // Round to 2 decimals\n    validDataPoints: validPrices.length,\n    currentPrice: currentPrice,\n    insufficientData: false\n  }\n};"
+      },
+      "id": "calculate-average",
+      "name": "Calculate Average Price",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Detect if current price is below average (deal detection)\nconst data = $input.first().json;\nconst currentPrice = data.currentPrice;\nconst averagePrice = data.averagePrice;\n\n// Skip if insufficient data\nif (data.insufficientData || !averagePrice) {\n  return {\n    json: {\n      ...data,\n      dealDetected: false,\n      skipNotification: true\n    }\n  };\n}\n\n// Check if price is strictly below average\nconst isDeał = currentPrice < averagePrice;\n\nif (isDeal) {\n  const savingsAmount = averagePrice - currentPrice;\n  const savingsPercentage = Math.round((savingsAmount / averagePrice) * 100);\n  \n  console.log(`🛫 Deal detected! ${data.route}: R$ ${currentPrice} (avg R$ ${averagePrice}), saving R$ ${savingsAmount} (${savingsPercentage}%)`);\n  \n  return {\n    json: {\n      ...data,\n      dealDetected: true,\n      dealInfo: {\n        route: data.route,\n        currentPrice: currentPrice,\n        averagePrice: averagePrice,\n        savingsAmount: Math.round(savingsAmount * 100) / 100,\n        savingsPercentage: savingsPercentage,\n        departureAirport: data.priceData.departureAirport,\n        arrivalAirport: data.priceData.arrivalAirport,\n        departureDate: data.priceData.departureDate,\n        arrivalDate: data.priceData.arrivalDate\n      }\n    }\n  };\n} else {\n  console.log(`No deal for ${data.route}: R$ ${currentPrice} >= R$ ${averagePrice} (average)`);\n  return {\n    json: {\n      ...data,\n      dealDetected: false,\n      skipNotification: true\n    }\n  };\n}"
+      },
+      "id": "detect-deal",
+      "name": "Detect Below-Average Price",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.dealDetected }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "check-deal-branch",
+      "name": "Deal Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1250, 400]
+    },
+    {
+      "parameters": {
+        "workflowId": "={{ $workflow('Notification Delivery - Flight Price Monitor').id }}",
+        "parameters": {
+          "values": [
+            {
+              "name": "dealInfo",
+              "value": "={{ $json.dealInfo }}"
+            }
+          ]
+        }
+      },
+      "id": "execute-notifier",
+      "name": "Execute Notification Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1450, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Append new price data to history and prepare for storage\nconst data = $input.first().json;\nconst history = data.history;\nconst priceData = data.priceData;\nconst route = data.route;\n\n// Generate unique ID for entry\nconst crypto = require('crypto');\nconst entryId = crypto.randomUUID();\n\n// Create new entry\nconst newEntry = {\n  id: entryId,\n  departureDate: priceData.departureDate,\n  arrivalDate: priceData.arrivalDate,\n  priceBRL: priceData.priceBRL,\n  extractedAt: priceData.extractedAt,\n  source: priceData.source || 'GoogleFlights'\n};\n\n// Append to route history\nhistory.routes[route].push(newEntry);\nhistory.lastUpdated = new Date().toISOString();\n\nconsole.log(`Added entry to ${route}: R$ ${priceData.priceBRL} (${priceData.departureDate} - ${priceData.arrivalDate})`);\n\nreturn {\n  json: {\n    history: history,\n    newEntry: newEntry,\n    route: route\n  }\n};"
+      },
+      "id": "append-to-history",
+      "name": "Append New Price Entry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1450, 500]
+    },
+    {
+      "parameters": {
+        "filePath": "/data/flight-prices-history.json",
+        "dataPropertyName": "historyJson",
+        "options": {}
+      },
+      "id": "write-history-file",
+      "name": "Write Updated History",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [1650, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare JSON data for file write\nconst data = $input.first().json;\nconst historyString = JSON.stringify(data.history, null, 2);\n\n// Convert to binary for file write\nreturn {\n  binary: {\n    historyJson: {\n      data: Buffer.from(historyString, 'utf-8').toString('base64'),\n      mimeType: 'application/json',\n      fileName: 'flight-prices-history.json'\n    }\n  },\n  json: data\n};"
+      },
+      "id": "prepare-file-data",
+      "name": "Prepare File Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 400]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Price History File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Price History File": {
+      "main": [
+        [
+          {
+            "node": "Parse and Filter History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse and Filter History": {
+      "main": [
+        [
+          {
+            "node": "Calculate Average Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Average Price": {
+      "main": [
+        [
+          {
+            "node": "Detect Below-Average Price",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Below-Average Price": {
+      "main": [
+        [
+          {
+            "node": "Deal Detected?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deal Detected?": {
+      "main": [
+        [
+          {
+            "node": "Execute Notification Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append New Price Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Notification Workflow": {
+      "main": [
+        [
+          {
+            "node": "Append New Price Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append New Price Entry": {
+      "main": [
+        [
+          {
+            "node": "Prepare File Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare File Data": {
+      "main": [
+        [
+          {
+            "node": "Write Updated History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-04-02T19:30:00.000Z",
+  "versionId": "1"
+}

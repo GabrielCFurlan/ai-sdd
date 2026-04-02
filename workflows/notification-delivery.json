@@ -1,0 +1,121 @@
+{
+  "name": "Notification Delivery - Flight Price Monitor",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "workflow-trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format WhatsApp message from deal information\nconst dealInfo = $input.first().json.dealInfo || $input.first().json;\n\n// Format currency values\nconst formatCurrency = (value) => {\n  return `R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;\n};\n\n// Build message template\nconst message = `🛫 Flight Deal Alert!\n\nRoute: ${dealInfo.departureAirport} → ${dealInfo.arrivalAirport}\nCurrent Price: ${formatCurrency(dealInfo.currentPrice)}\nAverage Price: ${formatCurrency(dealInfo.averagePrice)}\n\n💰 Savings: ${formatCurrency(dealInfo.savingsAmount)} (${dealInfo.savingsPercentage}% off)\n\nDates: ${dealInfo.departureDate} - ${dealInfo.arrivalDate}\n\n🔗 Search on Google Flights:\nhttps://www.google.com/travel/flights?gl=BR&hl=en\n\n⏰ Alert sent at ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;\n\nconsole.log('Formatted WhatsApp message:', message);\n\nreturn {\n  json: {\n    message: message,\n    dealInfo: dealInfo\n  }\n};"
+      },
+      "id": "format-message",
+      "name": "Format WhatsApp Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $credentials.whatsappApi.apiUrl }}/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $credentials.whatsappApi.accessToken }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": []
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"to\": $credentials.whatsappApi.recipientPhone,\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": $json.message\n  }\n} }}",
+        "options": {
+          "retry": {
+            "maxTries": 2,
+            "waitBetweenTries": 1000
+          }
+        }
+      },
+      "id": "send-whatsapp",
+      "name": "Send WhatsApp Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [650, 300],
+      "continueOnFail": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "whatsappApi",
+          "name": "WhatsApp Business API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log notification delivery result\nconst input = $input.first().json;\nconst dealInfo = $('Format WhatsApp Message').first().json.dealInfo;\n\nif (input.error) {\n  console.error('❌ WhatsApp delivery failed:', input.error);\n  console.error('Message content:', $('Format WhatsApp Message').first().json.message);\n  \n  return {\n    json: {\n      success: false,\n      error: input.error.message || 'Unknown error',\n      dealInfo: dealInfo,\n      timestamp: new Date().toISOString()\n    }\n  };\n} else {\n  const messageId = input.messages?.[0]?.id || 'unknown';\n  console.log(`✅ WhatsApp message sent successfully! Message ID: ${messageId}`);\n  \n  return {\n    json: {\n      success: true,\n      messageId: messageId,\n      dealInfo: dealInfo,\n      timestamp: new Date().toISOString()\n    }\n  };\n}"
+      },
+      "id": "log-result",
+      "name": "Log Delivery Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format WhatsApp Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format WhatsApp Message": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Message": {
+      "main": [
+        [
+          {
+            "node": "Log Delivery Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-04-02T19:35:00.000Z",
+  "versionId": "1"
+}

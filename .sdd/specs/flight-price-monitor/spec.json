@@ -1,10 +1,10 @@
 {
   "feature_name": "flight-price-monitor",
   "created_at": "2026-04-01T17:11:23Z",
-  "updated_at": "2026-04-02T18:31:16Z",
+  "updated_at": "2026-04-02T19:06:37Z",
   "language": "en",
-  "phase": "requirements-approved",
-  "version": "1.2.0",
+  "phase": "tasks-generated",
+  "version": "1.4.0",
   "requirements_structure": "modular",
   "requirements_files": [
     "requirements/req-1-scheduled-search.md",
@@ -24,12 +24,16 @@
       "approved_by": "Product Owner"
     },
     "design": {
-      "generated": false,
-      "approved": false
+      "generated": true,
+      "approved": true,
+      "generated_at": "2026-04-02T18:40:10Z",
+      "approved_at": "2026-04-02T18:58:52Z",
+      "approved_by": "Technical Lead"
     },
     "tasks": {
-      "generated": false,
-      "approved": false
+      "generated": true,
+      "approved": false,
+      "generated_at": "2026-04-02T19:06:37Z"
     }
   },
   "ready_for_implementation": false

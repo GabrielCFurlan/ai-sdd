@@ -1,0 +1,27 @@
+# n8n data directories
+n8n-data/
+data/
+
+# Docker volumes
+*.log
+
+# Environment files
+.env
+.env.local
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Credentials and secrets
+*credentials*.json
+*secret*.json
+*.pem
+*.key
