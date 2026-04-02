@@ -1,9 +1,9 @@
 {
   "feature_name": "flight-price-monitor",
   "created_at": "2026-04-01T17:11:23Z",
-  "updated_at": "2026-04-02T18:28:17Z",
+  "updated_at": "2026-04-02T18:31:16Z",
   "language": "en",
-  "phase": "requirements-generated",
+  "phase": "requirements-approved",
   "version": "1.2.0",
   "requirements_structure": "modular",
   "requirements_files": [
@@ -19,7 +19,9 @@
   "approvals": {
     "requirements": {
       "generated": true,
-      "approved": false
+      "approved": true,
+      "approved_at": "2026-04-02T18:31:16Z",
+      "approved_by": "Product Owner"
     },
     "design": {
       "generated": false,
